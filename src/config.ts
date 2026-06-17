@@ -10,6 +10,7 @@
  */
 import { join, isAbsolute } from "node:path";
 import { homedir, platform } from "node:os";
+import { existsSync } from "node:fs";
 
 /** App identity (from the consumer's tauri.conf.json / Cargo.toml). */
 export interface AppIdentity {
@@ -209,7 +210,16 @@ export interface Dirs {
   sampleData: string;
   output: string;
   fixtures: string;
+  /** App-local vendored-binary dir (<demo>/.bin) — gitignored, per repo. */
   bin: string;
+  /**
+   * Per-user SHARED vendored-binary dir, outside any repo (so gitignored by
+   * nature). Every app's demo resolves native drivers from here by default, so
+   * the (version-locked, ~15 MB, per-machine) msedgedriver/chromedriver lives in
+   * ONE place instead of being copied into each app's .bin. Override the
+   * location with the MYDEMO_BIN_DIR env var.
+   */
+  sharedBin: string;
   dist: string;
 }
 
@@ -282,6 +292,33 @@ const isWin = platform() === "win32";
 function abs(base: string, p: string | undefined, fallback: string): string {
   if (!p) return fallback;
   return isAbsolute(p) ? p : join(base, p);
+}
+
+/**
+ * Per-user shared dir for vendored native drivers, so every app's demo points
+ * at ONE copy. Lives outside any repo (gitignored by nature); mirrors the
+ * suite's per-user shared-asset convention. Override with MYDEMO_BIN_DIR.
+ */
+function sharedBinDir(): string {
+  if (process.env.MYDEMO_BIN_DIR) return process.env.MYDEMO_BIN_DIR;
+  if (isWin) {
+    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "mydemo", "bin");
+  }
+  if (platform() === "darwin") {
+    return join(homedir(), "Library", "Caches", "mydemo", "bin");
+  }
+  return join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "mydemo", "bin");
+}
+
+/**
+ * Resolve a native driver path: an explicit `tools` override wins; else prefer
+ * a binary already vendored in the app-local <demo>/.bin (back-compat with
+ * older per-app setups); else fall back to the shared per-user dir (canonical).
+ */
+function resolveDriver(override: string | undefined, appBin: string, shared: string, exe: string): string {
+  if (override) return override;
+  const local = join(appBin, exe);
+  return existsSync(local) ? local : join(shared, exe);
 }
 
 function defaultFontFile(): string {
@@ -357,6 +394,7 @@ export function defineConfig(input: DemoConfigInput): DemoConfig {
     output: abs(demoDir, input.paths?.output, join(demoDir, "output")),
     fixtures: abs(demoDir, input.paths?.fixtures, join(demoDir, "fixtures")),
     bin: abs(demoDir, input.paths?.bin, join(demoDir, ".bin")),
+    sharedBin: sharedBinDir(),
     dist: abs(rootDir, input.paths?.frontendDist, join(rootDir, "dist")),
   };
 
@@ -367,10 +405,12 @@ export function defineConfig(input: DemoConfigInput): DemoConfig {
 
   const tools: ToolsConfig = {
     tauriDriver: input.tools?.tauriDriver ?? "tauri-driver",
-    edgeDriver:
-      input.tools?.edgeDriver ?? join(dirs.bin, isWin ? "msedgedriver.exe" : "msedgedriver"),
-    chromeDriver:
-      input.tools?.chromeDriver ?? join(dirs.bin, isWin ? "chromedriver.exe" : "chromedriver"),
+    edgeDriver: resolveDriver(
+      input.tools?.edgeDriver, dirs.bin, dirs.sharedBin, isWin ? "msedgedriver.exe" : "msedgedriver",
+    ),
+    chromeDriver: resolveDriver(
+      input.tools?.chromeDriver, dirs.bin, dirs.sharedBin, isWin ? "chromedriver.exe" : "chromedriver",
+    ),
     ffmpeg: input.tools?.ffmpeg ?? "ffmpeg",
     gifski: input.tools?.gifski ?? "gifski",
   };

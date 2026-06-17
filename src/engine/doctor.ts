@@ -78,6 +78,13 @@ export async function doctor(cfg: DemoConfig): Promise<DoctorReport> {
   const ok = checks.every((c) => c.ok);
   console.log(`\n• doctor (driver: ${cfg.driver})`);
   for (const c of checks) console.log(`  ${c.ok ? "✓" : "✗"} ${c.name.padEnd(14)} ${c.detail}`);
+  const driverMissing = checks.some(
+    (c) => (c.name === "msedgedriver" || c.name === "chromedriver") && !c.ok,
+  );
+  if (driverMissing) {
+    console.log(`  → place the matching driver at the path above (the shared per-user`);
+    console.log(`    dir: ${cfg.dirs.sharedBin}), or set MYDEMO_BIN_DIR. See DEMO.md.`);
+  }
   console.log(ok ? "✔ all tools present\n" : "✖ some tools are missing (see above)\n");
   return { ok, checks };
 }
